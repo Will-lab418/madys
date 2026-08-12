@@ -1,0 +1,9 @@
+numpy
+scipy
+astropy
+pandas
+matplotlib
+astroquery<=0.4.7
+h5py
+lxml
+scikit-image
