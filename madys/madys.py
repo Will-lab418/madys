@@ -9399,6 +9399,7 @@ class DetectionMap(object):
                                  lower_age_limit=None, contourf_options=None,
                                  contour_options=None,
                                  include_teff=False,
+                                 contrast_space=False,
                                  **kwargs
                                 ):
 
@@ -9505,18 +9506,28 @@ class DetectionMap(object):
             else:
                 filters = [p['band']]
 
-        iso = IsochroneGrid(model, filters, mass_range=obj.M2*(M_jup/M_sun).value,
-                            age_range=age_range,
-                            extrapolate=extrapolate, lower_mass_limit=lower_mass_limit,
-                            lower_age_limit=lower_age_limit, **kwargs
-                           )
+        if contrast_space:
+            if include_teff:
+                raise ValueError('include_teff is not supported together with '
+                                  'contrast_space=True (there is no isochrone model '
+                                  'in this mode, so no Teff to report).')
+            iso = None
+            loop_filters = np.array(filters)
+        else:
+            iso = IsochroneGrid(model, filters, mass_range=obj.M2*(M_jup/M_sun).value,
+                                age_range=age_range,
+                                extrapolate=extrapolate, lower_mass_limit=lower_mass_limit,
+                                lower_age_limit=lower_age_limit, **kwargs
+                               )
 
-        if include_teff:
-            i_teff = iso.filters == 'logT'
-            iso_teff = iso.data[:, :, i_teff][:, :, 0]
-            iso.data = iso.data[:, :, ~i_teff]
-            iso.filters = iso.filters[~i_teff]
-            
+            if include_teff:
+                i_teff = iso.filters == 'logT'
+                iso_teff = iso.data[:, :, i_teff][:, :, 0]
+                iso.data = iso.data[:, :, ~i_teff]
+                iso.filters = iso.filters[~i_teff]
+
+            loop_filters = iso.filters
+
         star_phot = self.star_abs_phot
         try:
             len(star_phot)
@@ -9527,7 +9538,7 @@ class DetectionMap(object):
             
         all_bands_dict = {}
             
-        for i, b in enumerate(iso.filters):
+        for i, b in enumerate(loop_filters):
             
             ylim = contrast_curve[i]
             xlim = copy.deepcopy(sep)
@@ -9536,7 +9547,10 @@ class DetectionMap(object):
 
             i_band_dict = {}
         
-            map_contrast = 10**(-0.4*(iso.data[:, :, i] - star_phot[i]))
+            if contrast_space:
+                map_contrast = np.tile(obj.M2[:, None], (1, n_ages))
+            else:
+                map_contrast = 10**(-0.4*(iso.data[:, :, i] - star_phot[i]))
 
             max_contrast = np.nanmax(ylim)
             min_contrast = np.nanmin(ylim)
@@ -9623,6 +9637,8 @@ class DetectionMap(object):
             outputs['mass_dpm'] = det_prob
             outputs['sma_array'] = obj.sma
             outputs['mass_array'] = obj.M2
+            if contrast_space:
+                outputs['contrast_array'] = obj.M2
             outputs['model'] = model
             outputs['extrapolate'] = extrapolate
             if include_teff:
@@ -9636,7 +9652,8 @@ class DetectionMap(object):
             all_bands_dict[b] = i_band_dict
 
             if plot:
-                new_axis = self.plot_completeness_map(all_bands_dict, dtype='mass', band=b,
+                plot_dtype = 'contrast' if contrast_space else 'mass'
+                new_axis = self.plot_completeness_map(all_bands_dict, dtype=plot_dtype, band=b,
                                                       to_file=to_file, output_path=output_path,
                                                       fig_xlim=fig_xlim, fig_ylim=fig_ylim,
                                                       show_model_limits=show_model_limits,
@@ -10494,8 +10511,8 @@ class DetectionMap(object):
 
         obj = self.exodmc_object
 
-        if dtype not in ['mass', 'Teff']:
-            raise ValueError('Invalid "dtype" specified: "{0}". Please choose a value between "mass and "Teff".'.format(dtype))
+        if dtype not in ['mass', 'Teff', 'contrast']:
+            raise ValueError('Invalid "dtype" specified: "{0}". Please choose a value between "mass", "Teff", or "contrast".'.format(dtype))
             
         if isinstance(map_dict, dict) == False:
             raise TypeError('"map_dict" must be a dictionary.')
@@ -10514,6 +10531,10 @@ class DetectionMap(object):
             y_array = obj.M2
             data = dat['mass_dpm'].T*100
             ylabel = "Mass (M$_{Jup}$)"
+        elif dtype == 'contrast':
+            y_array = dat['contrast_array']
+            data = dat['mass_dpm'].T*100
+            ylabel = "Contrast"
         elif dtype == 'Teff':
             teff_error = False
             if 'Teff_dpm' in dat.keys():
